@@ -1,13 +1,8 @@
-from langchain_openai import ChatOpenAI
-from langchain_core.messages import AIMessage, HumanMessage
+from .factory import build_history_messages, create_chat_llm
 
 
 def get_llm(model: str, base_url: str):
-    return ChatOpenAI(
-        model=model,
-        temperature=0.3,
-        base_url=base_url,
-    )
+    return create_chat_llm("local-ollama", model, base_url)
 
 
 def query_stream(
@@ -18,17 +13,6 @@ def query_stream(
     api_key: str | None = None,
 ):
     llm = get_llm(model, base_url)
-    messages = [
-        (
-            HumanMessage(content=m["content"])
-            if m.get("role") == "user"
-            else AIMessage(content=m["content"])
-        )
-        for m in (history or [])
-        if m.get("content")
-    ]
-    messages.append(HumanMessage(content=question))
-
-    for chunk in llm.stream(messages):
+    for chunk in llm.stream(build_history_messages(history, question)):
         if chunk.content:
             yield chunk.content

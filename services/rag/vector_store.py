@@ -1,10 +1,22 @@
+from dataclasses import dataclass
 from uuid import uuid4
+
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+
 from core.pinecone import get_index
 from .embeddings import embed_documents, embed_query
 from .text_processing import process_text
 
 index = get_index()
+
+MAX_FETCH_PAGES = 20
+
+
+@dataclass(frozen=True)
+class RetrievedChunk:
+    content: str
+    score: float
+    index_id: str | None
 
 
 def add_documents(index_id: str, raw_text: str) -> tuple[list[str], int]:
@@ -28,9 +40,12 @@ def add_documents(index_id: str, raw_text: str) -> tuple[list[str], int]:
             "metadata": {
                 "index_id": index_id,
                 "text": chunk,
+                "chunk_index": chunk_index,
             },
         }
-        for chunk, vector in zip(chunks, vectors, strict=True)
+        for chunk_index, (chunk, vector) in enumerate(
+            zip(chunks, vectors, strict=True)
+        )
     ]
 
     response = index.upsert(
@@ -79,9 +94,52 @@ def delete_documents(index_id: str) -> tuple[list[str], int]:
     return deleted_chunks, len(deleted_chunks)
 
 
-def similarity_search(
-    query: str, k: int = 5, index_ids: list[str] | None = None
-) -> list[tuple[str, float]]:
+def fetch_document_chunks(index_id: str) -> list[str]:
+    filter_dict = {"index_id": {"$eq": index_id}}
+    chunks: list[tuple[int, str]] = []
+    pagination_token = None
+    position = 0
+    pages = 0
+
+    while True:
+        response = index.fetch_by_metadata(
+            filter=filter_dict,
+            limit=1000,
+            pagination_token=pagination_token,
+        )
+
+        for vector in response.vectors.values():
+            if vector.metadata is None:
+                continue
+            text = vector.metadata.get("text")
+            if not isinstance(text, str):
+                continue
+            raw_index = vector.metadata.get("chunk_index")
+            chunk_index = (
+                int(raw_index)
+                if isinstance(raw_index, (int, float))
+                else position
+            )
+            chunks.append((chunk_index, text))
+            position += 1
+
+        pages += 1
+        pagination_token = (
+            response.pagination.next if response.pagination is not None else None
+        )
+
+        if pagination_token is None or pages >= MAX_FETCH_PAGES:
+            break
+
+    chunks.sort(key=lambda item: item[0])
+    return [text for _, text in chunks]
+
+
+def _query_chunks(
+    query: str,
+    k: int,
+    index_ids: list[str] | None,
+) -> list[RetrievedChunk]:
     query_vector = embed_query(query)
 
     if index_ids:
@@ -98,16 +156,39 @@ def similarity_search(
             include_metadata=True,
         )
 
-    matches: list[tuple[str, float]] = []
+    chunks: list[RetrievedChunk] = []
 
     for match in results.matches:
         if match.metadata is None or match.score is None:
             continue
         text = match.metadata.get("text")
-        if isinstance(text, str):
-            matches.append((text, float(match.score)))
+        if not isinstance(text, str):
+            continue
+        raw_index_id = match.metadata.get("index_id")
+        chunks.append(
+            RetrievedChunk(
+                content=text,
+                score=float(match.score),
+                index_id=raw_index_id if isinstance(raw_index_id, str) else None,
+            )
+        )
 
-    return matches
+    return chunks
+
+
+def similarity_search(
+    query: str, k: int = 5, index_ids: list[str] | None = None
+) -> list[tuple[str, float]]:
+    return [
+        (chunk.content, chunk.score)
+        for chunk in _query_chunks(query, k, index_ids)
+    ]
+
+
+def similarity_search_with_index(
+    query: str, k: int = 5, index_ids: list[str] | None = None
+) -> list[RetrievedChunk]:
+    return _query_chunks(query, k, index_ids)
 
 
 def build_rag_question(

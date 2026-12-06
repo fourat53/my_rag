@@ -1,16 +1,8 @@
-import os
-
-from langchain_openai import ChatOpenAI
-from langchain_core.messages import AIMessage, HumanMessage
+from .factory import build_history_messages, create_chat_llm
 
 
 def get_llm(model: str, base_url: str, api_key: str | None = None):
-    return ChatOpenAI(
-        model=model,
-        temperature=0.3,
-        api_key=api_key or os.getenv("OPENAI_API_KEY"),
-        base_url=base_url,
-    )
+    return create_chat_llm("openai", model, base_url, api_key)
 
 
 def query_stream(
@@ -21,16 +13,6 @@ def query_stream(
     api_key: str | None = None,
 ):
     llm = get_llm(model, base_url, api_key)
-    messages = [
-        (
-            HumanMessage(content=m["content"])
-            if m.get("role") == "user"
-            else AIMessage(content=m["content"])
-        )
-        for m in (history or [])
-        if m.get("content")
-    ]
-    messages.append(HumanMessage(content=question))
-    for chunk in llm.stream(messages):
+    for chunk in llm.stream(build_history_messages(history, question)):
         if chunk.content:
             yield chunk.content

@@ -74,3 +74,22 @@ class SearchRequest(BaseModel):
             "Optional index_id metadata values. When provided, retrieval is scoped to the chunks stored under these documents only."
         ),
     )
+
+
+class LLMChatRequest(LLMQueryRequest):
+    mcp_server_ids: list[str] = Field(
+        min_length=1,
+        max_length=5,
+        description="MCP servers selected for this chat request",
+    )
+    index_ids: list[str] = Field(
+        default_factory=list,
+        max_length=50,
+        description="index_id metadata values of the documents attached to this request",
+    )
+    top_k: int = Field(
+        default=5,
+        ge=1,
+        le=100,
+        description="Number of top chunks to retrieve from the attached documents",
+    )
